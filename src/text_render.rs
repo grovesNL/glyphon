@@ -493,14 +493,7 @@ where
                 match inner.try_allocate(image.width as usize, image.height as usize) {
                     Some(a) => break a,
                     None => {
-                        if !system.atlas.grow(
-                            state,
-                            system.font_system,
-                            system.cache,
-                            image.content_type,
-                            metadata.scale_factor,
-                            &mut rasterize_custom_glyph,
-                        ) {
+                        if !system.atlas.grow(state, image.content_type) {
                             return Err(PrepareError::AtlasFull);
                         }
 

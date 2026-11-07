@@ -1,15 +1,11 @@
-use crate::{
-    text_render::GlyphonCacheKey, Cache, ContentType, FontSystem, GlyphDetails, GpuCacheStatus,
-    RasterizeCustomGlyphRequest, RasterizedCustomGlyph, State, SwashCache,
-};
+use crate::{text_render::GlyphonCacheKey, Cache, ContentType, GlyphDetails, State};
 use etagere::{size2, Allocation, BucketedAtlasAllocator};
 use lru::LruCache;
 use rustc_hash::FxHasher;
 use std::hash::BuildHasherDefault;
 use wgpu::{
-    BindGroup, DepthStencilState, Device, Extent3d, MultisampleState, Origin3d, Queue,
-    RenderPipeline, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    BindGroup, DepthStencilState, Device, Extent3d, MultisampleState, Queue, RenderPipeline,
+    Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
 
@@ -50,7 +46,9 @@ impl InnerAtlas {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: kind.texture_format(),
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
 
@@ -109,16 +107,7 @@ impl InnerAtlas {
         self.kind.num_channels()
     }
 
-    pub(crate) fn grow(
-        &mut self,
-        state: &State,
-        font_system: &mut FontSystem,
-        cache: &mut SwashCache,
-        scale_factor: f32,
-        mut rasterize_custom_glyph: impl FnMut(
-            RasterizeCustomGlyphRequest,
-        ) -> Option<RasterizedCustomGlyph>,
-    ) -> bool {
+    pub(crate) fn grow(&mut self, state: &State) -> bool {
         if self.size >= self.max_texture_dimension_2d {
             return false;
         }
@@ -130,8 +119,7 @@ impl InnerAtlas {
 
         self.packer.grow(size2(new_size as i32, new_size as i32));
 
-        // Create a texture to use for our atlas
-        self.texture = state.device.create_texture(&TextureDescriptor {
+        let texture = state.device.create_texture(&TextureDescriptor {
             label: Some("glyphon atlas"),
             size: Extent3d {
                 width: new_size,
@@ -142,75 +130,27 @@ impl InnerAtlas {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: self.kind.texture_format(),
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
 
-        // Re-upload glyphs
-        for (&cache_key, glyph) in &self.glyph_cache {
-            let (x, y) = match glyph.gpu_cache {
-                GpuCacheStatus::InAtlas { x, y, .. } => (x, y),
-                GpuCacheStatus::SkipRasterization => continue,
-            };
+        // Existing allocations keep their positions, so copy the old atlas
+        // instead of rasterizing every cached glyph again.
+        let mut encoder = state.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            self.texture.as_image_copy(),
+            texture.as_image_copy(),
+            Extent3d {
+                width: self.size,
+                height: self.size,
+                depth_or_array_layers: 1,
+            },
+        );
+        state.queue.submit([encoder.finish()]);
 
-            let (image_data, width, height) = match cache_key {
-                GlyphonCacheKey::Text(cache_key) => {
-                    let image = cache.get_image_uncached(font_system, cache_key).unwrap();
-                    let width = image.placement.width as usize;
-                    let height = image.placement.height as usize;
-
-                    (image.data, width, height)
-                }
-                GlyphonCacheKey::Custom(cache_key) => {
-                    let input = RasterizeCustomGlyphRequest {
-                        id: cache_key.glyph_id,
-                        width: cache_key.width,
-                        height: cache_key.height,
-                        x_bin: cache_key.x_bin,
-                        y_bin: cache_key.y_bin,
-                        scale: scale_factor,
-                    };
-
-                    let Some(rasterized_glyph) = (rasterize_custom_glyph)(input) else {
-                        panic!("Custom glyph rasterizer returned `None` when it previously returned `Some` for the same input {:?}", &input);
-                    };
-
-                    // Sanity checks on the rasterizer output
-                    rasterized_glyph.validate(&input, Some(self.kind.as_content_type()));
-
-                    (
-                        rasterized_glyph.data,
-                        cache_key.width as usize,
-                        cache_key.height as usize,
-                    )
-                }
-            };
-
-            state.queue.write_texture(
-                TexelCopyTextureInfo {
-                    texture: &self.texture,
-                    mip_level: 0,
-                    origin: Origin3d {
-                        x: x as u32,
-                        y: y as u32,
-                        z: 0,
-                    },
-                    aspect: TextureAspect::All,
-                },
-                &image_data,
-                TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width as u32 * self.kind.num_channels() as u32),
-                    rows_per_image: None,
-                },
-                Extent3d {
-                    width: width as u32,
-                    height: height as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-
+        self.texture = texture;
         self.texture_view = self.texture.create_view(&TextureViewDescriptor::default());
         self.size = new_size;
 
@@ -248,13 +188,6 @@ impl Kind {
                     TextureFormat::Rgba8Unorm
                 }
             }
-        }
-    }
-
-    fn as_content_type(&self) -> ContentType {
-        match self {
-            Self::Mask => ContentType::Mask,
-            Self::Color { .. } => ContentType::Color,
         }
     }
 }
@@ -339,30 +272,10 @@ impl TextAtlas {
         self.color_atlas.trim();
     }
 
-    pub(crate) fn grow(
-        &mut self,
-        state: &State,
-        font_system: &mut FontSystem,
-        cache: &mut SwashCache,
-        content_type: ContentType,
-        scale_factor: f32,
-        rasterize_custom_glyph: impl FnMut(RasterizeCustomGlyphRequest) -> Option<RasterizedCustomGlyph>,
-    ) -> bool {
+    pub(crate) fn grow(&mut self, state: &State, content_type: ContentType) -> bool {
         let did_grow = match content_type {
-            ContentType::Mask => self.mask_atlas.grow(
-                state,
-                font_system,
-                cache,
-                scale_factor,
-                rasterize_custom_glyph,
-            ),
-            ContentType::Color => self.color_atlas.grow(
-                state,
-                font_system,
-                cache,
-                scale_factor,
-                rasterize_custom_glyph,
-            ),
+            ContentType::Mask => self.mask_atlas.grow(state),
+            ContentType::Color => self.color_atlas.grow(state),
         };
 
         if did_grow {

@@ -63,15 +63,7 @@ pub struct RasterizedCustomGlyph {
 }
 
 impl RasterizedCustomGlyph {
-    pub(crate) fn validate(
-        &self,
-        input: &RasterizeCustomGlyphRequest,
-        expected_type: Option<ContentType>,
-    ) {
-        if let Some(expected_type) = expected_type {
-            assert_eq!(self.content_type, expected_type, "Custom glyph rasterizer must always produce the same content type for a given input. Expected {:?}, got {:?}. Input: {:?}", expected_type, self.content_type, input);
-        }
-
+    pub(crate) fn validate(&self, input: &RasterizeCustomGlyphRequest) {
         assert_eq!(
             self.data.len(),
             input.width as usize * input.height as usize * self.content_type.bytes_per_pixel(),

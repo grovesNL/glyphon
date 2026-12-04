@@ -148,6 +148,9 @@ impl InnerAtlas {
                 depth_or_array_layers: 1,
             },
         );
+
+        // Pending `Queue::write_texture` uploads to the old atlas run before this submission,
+        // so glyphs written earlier in the same `prepare` are included in the copy.
         state.queue.submit([encoder.finish()]);
 
         self.texture = texture;

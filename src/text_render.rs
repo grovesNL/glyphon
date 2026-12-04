@@ -226,7 +226,7 @@ impl TextRenderer {
 
                         let output = (rasterize_custom_glyph)(input)?;
 
-                        output.validate(&input, None);
+                        output.validate(&input);
 
                         Some(GetGlyphImageResult {
                             content_type: output.content_type,

@@ -50,6 +50,7 @@ impl InnerAtlas {
                 | TextureUsages::COPY_DST
                 | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
 
         let texture_view = texture.create_view(&TextureViewDescriptor::default());
@@ -134,6 +135,7 @@ impl InnerAtlas {
                 | TextureUsages::COPY_DST
                 | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
 
         // Existing allocations keep their positions, so copy the old atlas
